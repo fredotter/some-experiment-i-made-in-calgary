@@ -185,7 +185,7 @@ function scene(canvas){
  let landing=null,travelStart=0,coast=0,rotDial=(vol-.65)*Math.PI*1.5
  const smooth=v=>{v=T.MathUtils.clamp(v,0,1);return v*v*(3-2*v)}
  let velX=0,velY=0,park=null
- const hub=new T.Vector3(),normal=new T.Vector3(),liftPoint=new T.Vector3()
+ const hub=new T.Vector3(),normal=new T.Vector3()
  // Disc and platter share a plane. The spindle rises 2.7 units above the
  // seated CD; hold the whole disc 4.4 units above that plane during travel.
  const CLEARANCE=4.4
@@ -198,7 +198,20 @@ function scene(canvas){
   return normal.z>.38&&Math.hypot(p.x-hub.x,p.y-hub.y)<28
  }
  function beginLanding(seat){
-  landing={start:performance.now(),from:disc.position.clone(),seat,normal:normal.clone()}
+  // Freeze case inertia during the final fit. Only the disc moves.
+  tx=x;ty=y;velX=velY=0
+  const from=disc.position.clone(),dest=seat?hub:park
+  const high=seat?dest.clone().addScaledVector(normal,CLEARANCE):dest.clone()
+  if(!seat)high.z=travelZ(high.x,high.y)
+  const fromHigh=from.clone()
+  fromHigh.z=travelZ(from.x,from.y)
+  // If the pointer is released before the next frame, the disc still
+  // travels from its last rendered pose above the actual metal surface.
+  const lift=Math.abs(from.z-fromHigh.z)<.08?0:Math.min(70,Math.abs(from.z-fromHigh.z)*9)
+  const distance=fromHigh.distanceTo(high)
+  const slide=distance<.12?0:Math.min(210,Math.max(32,distance*7))
+  const drop=seat?90:Math.min(85,Math.max(32,Math.abs(high.z-dest.z)*8))
+  landing={start:performance.now(),from,fromHigh,high,lift,slide,drop,total:lift+slide+drop,seat}
  }
  function resize(){
   w=canvas.clientWidth;h=canvas.clientHeight;portrait=w/h<1.18;renderer.setSize(w,h,false)
@@ -226,7 +239,7 @@ function scene(canvas){
  if(k==='disc'&&loaded&&!audio.paused)return
  return k}
  canvas.onpointerdown=e=>{
-  if(!e.isPrimary)return
+  if(!e.isPrimary||landing)return
   unlock();canvas.setPointerCapture(e.pointerId);velX=velY=0
   held={last:performance.now(),level:vol,x:e.clientX,y:e.clientY,k:pick(e),tx,ty,start:disc.position.clone()}
   if(held.k==='disc'){tx=x;ty=y;landing=null;coast=0;velX=velY=0}
@@ -261,7 +274,11 @@ function scene(canvas){
    const seat=seatCandidate(q.target)
    if(seat){
     if(!loaded){
-     loaded=true;cue=startTime();click(1240,.035,.09,.17);click(355,.068,.14,.22);play()
+     loaded=true;cue=startTime()
+     // Open the local picker within the user gesture when no song is set.
+     // The click itself is scheduled at the estimated moment of contact.
+     if(localFiles&&!localURL)choose()
+     else play()
     }
    }else{
     if(loaded){audio.pause();cue=startTime();audio.currentTime=cue;click(460);loaded=false}
@@ -270,6 +287,7 @@ function scene(canvas){
     if(Math.abs(px-rig.position.x)>66||py-rig.position.y>84||rig.position.y-py>91)park.set(px,py,8.44)
    }
    beginLanding(loaded)
+   if(seat){const contact=landing.total/1000;click(1240,.035,.07,Math.max(0,contact-.027));click(355,.068,.11,contact)}
   }else if(!q.drag&&q.k==='disc'&&localFiles){
    let now=performance.now()
    if(now-lastTap<400){choose();lastTap=-Infinity}else lastTap=now
@@ -296,21 +314,14 @@ function scene(canvas){
    disc.position.z=travelZ(disc.position.x,disc.position.y)
   }
  }else if(landing){
-  const u=reduced?1:Math.min(1,(now-landing.start)/260)
-  const from=landing.from
-  // First lift (if released before clearing), then align on the elevated
-  // travel plane, finally lower straight along the spindle's axis.
-  const destHigh=liftPoint.copy(dest)
-  if(loaded)destHigh.addScaledVector(normal,CLEARANCE)
-  else destHigh.z=travelZ(dest.x,dest.y)
-  const fromHigh=new T.Vector3(from.x,from.y,travelZ(from.x,from.y))
-  if(u<.20)disc.position.lerpVectors(from,fromHigh,smooth(u/.20))
-  else if(u<.70){
-   disc.position.lerpVectors(fromHigh,destHigh,smooth((u-.20)/.50))
-  }else{
-   disc.position.lerpVectors(destHigh,dest,smooth((u-.70)/.30))
-  }
-  if(u>=1)landing=null
+  const elapsed=reduced?landing.total:Math.min(landing.total,now-landing.start)
+  const {from,fromHigh,high,lift,slide,drop,total}=landing
+  // Skip stages that have no distance to travel. A well-aligned disc
+  // immediately seats along the spindle instead of waiting or drifting.
+  if(lift>0&&elapsed<lift)disc.position.lerpVectors(from,fromHigh,smooth(elapsed/lift))
+  else if(slide>0&&elapsed<lift+slide)disc.position.lerpVectors(fromHigh,high,smooth((elapsed-lift)/slide))
+  else disc.position.lerpVectors(high,dest,smooth((elapsed-lift-slide)/drop))
+  if(elapsed>=total)landing=null
  }else disc.position.copy(dest)
  const turning=loaded&&!audio.paused&&!landing&&!held?.target
  coast+=((turning?1:0)-coast)*(1-Math.exp(-dt*(turning?9:26)))
@@ -319,7 +330,7 @@ function scene(canvas){
  disc.quaternion.copy(rig.quaternion);disc.rotateZ(spin)
  // Keep the disc parallel to its seat throughout the entire slide.
  // Spindle cap moves only in the final few milliseconds of seating.
- cap.position.z=loaded&&landing?-.20*Math.sin(Math.PI*smooth((now-landing.start-202)/58)):0
+ cap.position.z=loaded&&landing?-.20*Math.sin(Math.PI*smooth((now-landing.start-landing.total+45)/45)):0
  rotDial+=((vol-.65)*Math.PI*1.5-rotDial)*(reduced?1:1-Math.exp(-dt*40))
  dial.rotation.y=rotDial
  for(let [key,objs] of Object.entries(keys))for(let o of objs){
@@ -329,7 +340,7 @@ function scene(canvas){
  o.position[axis]+=(Number(!!pushed)*d-o.position[axis])*(1-Math.exp(-dt*(pushed?42:24)))
  }
  shadows[0].visible=Math.cos(x)*Math.cos(y)>.72;shadows[1].visible=shadows[0].visible&&!loaded&&!held?.target;floor.visible=Math.cos(x)*Math.cos(y)>.975;floor.position.z=-13-65*Math.abs(Math.sin(x))-85*Math.abs(Math.sin(y))
- let txt=now<msgUntil?msg:!loaded?'OPEN':localFiles&&!localURL?'FILE':audio.paused?'READY':'PLAY',time=clock(audio.paused?cue:audio.currentTime)
+ let txt=now<msgUntil?msg:!loaded?'OPEN':landing?'LOAD':localFiles&&!localURL?'FILE':audio.paused?'READY':'PLAY',time=clock(audio.paused?cue:audio.currentTime)
  if(prev!==txt+time){prev=txt+time;dc.fillStyle='#07080a';dc.fillRect(0,0,384,192);dc.fillStyle='#effbff';dc.font='bold 96px monospace';dc.fillText(txt,10,91,364);dc.font='58px monospace';dc.fillText(time+'   12',10,172);tex.needsUpdate=true}
  let pose=[x,y,rotDial,landing?now:0,vol,loaded,disc.position.z,spin,span,w,h,disc.position.x,disc.position.y,prev,button,repeat,held?.k||'',held?now:0,now<until+400?now:0].map(v=>typeof v==='number'?v.toFixed(5):v).join('/')
  if(pose!==lastPose){renderer.render(world,cam);lastPose=pose}
@@ -340,7 +351,19 @@ function App(){
  const sky=useRef(),cv=useRef()
  useEffect(()=>clouds.mount(sky.current,audio,()=>loaded,localFiles?levels:null),[])
  useEffect(()=>{
-  scene(cv.current)
+  try{scene(cv.current)}catch(err){
+   // WebGL is unavailable on some browsers or disabled GPUs. Explain
+   // the issue rather than leaving the entire experience blank.
+   if(/WebGL|context/i.test(String(err))){
+    const notice=document.createElement('div')
+    notice.setAttribute('role','status')
+    notice.textContent='Orbit needs WebGL. Open in a browser with hardware acceleration enabled.'
+    Object.assign(notice.style,{position:'fixed',inset:'0',display:'grid',placeItems:'center',padding:'32px',textAlign:'center',color:'#fff',font:'400 16px/1.5 system-ui',pointerEvents:'none'})
+    document.body.appendChild(notice)
+    return ()=>notice.remove()
+   }
+   throw err
+  }
   window.onkeydown=e=>{
    if(localFiles&&e.key.toLowerCase()==='o'&&!e.repeat)return choose()
    const k={' ':'play','+':'+','=':'+','-':'-',e:'stop',m:'mute',r:'reset'}[e.key]
