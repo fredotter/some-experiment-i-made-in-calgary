@@ -178,11 +178,6 @@ function scene(canvas){
  const display=document.createElement('canvas');display.width=384;display.height=192;let dc=display.getContext('2d'),tex=new T.CanvasTexture(display);tex.colorSpace=T.SRGBColorSpace
  const lcd=new T.Mesh(new T.PlaneGeometry(13.8,7.1),new T.MeshBasicMaterial({map:tex}));lcd.position.set(23.8,41.46,8.28);body.add(lcd)
  let w,h,portrait,span,x=.115,y=-.20,tx=x,ty=y,spin=0,held=null,prev='',last=0,button='',until=0
- const guide=document.createElement('canvas');guide.width=768;guide.height=128
- const ink=guide.getContext('2d');ink.font='500 76px Helvetica, Arial, sans-serif';ink.textAlign='center';ink.fillStyle='#2b323a';ink.fillText('Place CD here',384,91)
- const guideMat=new T.MeshBasicMaterial({map:new T.CanvasTexture(guide),transparent:true,opacity:.72,depthWrite:false})
- const cueMark=new T.Mesh(new T.PlaneGeometry(33,5.5),guideMat)
- cueMark.position.set(0,-3.5,8.25);body.add(cueMark)
  if(localFiles){
   canvas.ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect='copy'}
   canvas.ondrop=e=>{e.preventDefault();let f=e.dataTransfer.files[0];if(f){unlock();useTrack(f)}}
@@ -290,8 +285,6 @@ function scene(canvas){
   disc.quaternion.premultiply(tilt)
  }
  if(landing)disc.quaternion.slerp(landing.tilt,1-smooth((now-landing.start)/116))
- let gap=Math.hypot(disc.position.x-hub.x,disc.position.y-hub.y)
- guideMat.opacity=.72*smooth((gap-28)/25);cueMark.visible=guideMat.opacity>.01
  cap.position.z=loaded&&landing?-.38*Math.sin(Math.PI*smooth((now-landing.start-65)/83)):0
  rotDial+=((vol-.65)*Math.PI*1.5-rotDial)*(reduced?1:1-Math.exp(-dt*40))
  dial.rotation.y=rotDial
