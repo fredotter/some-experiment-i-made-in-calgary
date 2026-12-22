@@ -185,7 +185,21 @@ function scene(canvas){
  let landing=null,travelStart=0,coast=0,rotDial=(vol-.65)*Math.PI*1.5
  const smooth=v=>{v=T.MathUtils.clamp(v,0,1);return v*v*(3-2*v)}
  let velX=0,velY=0,park=null
- const hub=new T.Vector3()
+ const hub=new T.Vector3(),normal=new T.Vector3(),liftPoint=new T.Vector3()
+ // Disc and platter share a plane. The spindle rises 2.7 units above the
+ // seated CD; hold the whole disc 4.4 units above that plane during travel.
+ const CLEARANCE=4.4
+ function travelZ(px,py){
+  if(normal.z>.38)return hub.z+(CLEARANCE-normal.x*(px-hub.x)-normal.y*(py-hub.y))/normal.z
+  // Edge-on/back views cannot accept a disc. Keep it on the camera side.
+  return 100+31*Math.sqrt(Math.max(0,1-normal.z*normal.z))
+ }
+ function seatCandidate(p){
+  return normal.z>.38&&Math.hypot(p.x-hub.x,p.y-hub.y)<28
+ }
+ function beginLanding(seat){
+  landing={start:performance.now(),from:disc.position.clone(),seat,normal:normal.clone()}
+ }
  function resize(){
   w=canvas.clientWidth;h=canvas.clientHeight;portrait=w/h<1.18;renderer.setSize(w,h,false)
   span=Math.max(portrait?221:181,(portrait?111:244)*h/w)
@@ -199,7 +213,13 @@ function scene(canvas){
  press=k=>{button=k;until=performance.now()+140}
  const reduced=typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches
  const ray=new T.Raycaster()
- function pick(e){let r=canvas.getBoundingClientRect();ray.setFromCamera({x:(e.clientX-r.left)*2/w-1,y:1-(e.clientY-r.top)*2/h},cam);let res=ray.intersectObjects(hit,false)[0];if(!res)return
+ function pick(e){let r=canvas.getBoundingClientRect();ray.setFromCamera({x:(e.clientX-r.left)*2/w-1,y:1-(e.clientY-r.top)*2/h},cam);let res=ray.intersectObjects(hit,false)[0];if(!res){
+  // The transparent CD bore is still a valid handle (even at the exact hub).
+  const plane=new T.Plane().setFromNormalAndCoplanarPoint(normal,disc.position)
+  const point=ray.ray.intersectPlane(plane,new T.Vector3())
+  if(point&&point.distanceTo(disc.position)<30&&(!loaded||audio.paused))return 'disc'
+  return
+ }
  let k=res.object.userData.key
  if(loaded&&res.object.parent===cap)k='disc'
  if(k==='rock')return body.worldToLocal(res.point).y>9?'forward':'back'
@@ -209,7 +229,7 @@ function scene(canvas){
   if(!e.isPrimary)return
   unlock();canvas.setPointerCapture(e.pointerId);velX=velY=0
   held={last:performance.now(),level:vol,x:e.clientX,y:e.clientY,k:pick(e),tx,ty,start:disc.position.clone()}
-  if(held.k==='disc'){tx=x;ty=y;landing=null;coast=0}
+  if(held.k==='disc'){tx=x;ty=y;landing=null;coast=0;velX=velY=0}
  }
  canvas.onpointermove=e=>{
   if(!e.isPrimary)return
@@ -225,7 +245,7 @@ function scene(canvas){
   }
   if(held.k==='disc'){
    if(!held.target){travelStart=performance.now();if(loaded)click(790,.038,.07)}
-   held.target=new T.Vector3(held.start.x+dx*span/h,held.start.y-dy*span/h,Math.max(hub.z,8.44)+6)
+   held.target=new T.Vector3(held.start.x+dx*span/h,held.start.y-dy*span/h,0)
    held.target.x=T.MathUtils.clamp(held.target.x,cam.left+14,cam.right-14)
    held.target.y=T.MathUtils.clamp(held.target.y,cam.bottom+14,cam.top-14)
    return
@@ -238,40 +258,58 @@ function scene(canvas){
   let q=held;held=null;canvas.style.cursor='grab'
   if(performance.now()-q.last>85)velX=velY=0
   if(q.target){
-   const dist=Math.hypot(q.target.x-hub.x,q.target.y-hub.y)
-   landing={start:performance.now(),from:disc.position.clone(),tilt:disc.quaternion.clone(),seat:dist<19}
-   if(!loaded&&dist<19&&rig.matrixWorld.elements[10]>.1){
-    loaded=true;cue=startTime();click(1240,.035,.09,.092);click(355,.068,.14,.116);play()
-   }else if(dist>27){
+   const seat=seatCandidate(q.target)
+   if(seat){
+    if(!loaded){
+     loaded=true;cue=startTime();click(1240,.035,.09,.17);click(355,.068,.14,.22);play()
+    }
+   }else{
     if(loaded){audio.pause();cue=startTime();audio.currentTime=cue;click(460);loaded=false}
     const px=T.MathUtils.clamp(q.target.x,cam.left+31,cam.right-31)
     const py=T.MathUtils.clamp(q.target.y,cam.bottom+31,cam.top-31)
     if(Math.abs(px-rig.position.x)>66||py-rig.position.y>84||rig.position.y-py>91)park.set(px,py,8.44)
    }
+   beginLanding(loaded)
   }else if(!q.drag&&q.k==='disc'&&localFiles){
    let now=performance.now()
    if(now-lastTap<400){choose();lastTap=-Infinity}else lastTap=now
   }else if(!q.drag&&q.k&&q.k!=='disc')act(q.k)
  }
- canvas.onpointercancel=()=>{if(held?.target)landing={start:performance.now(),from:disc.position.clone(),tilt:disc.quaternion.clone()};held=null;velX=velY=0}
+ canvas.onpointercancel=()=>{if(held?.target)beginLanding(loaded);held=null;velX=velY=0}
  let lastPose="";function loop(now){
  requestAnimationFrame(loop)
  let dt=Math.min(.22,(now-last)/1000);last=now
- if(!held&&!reduced){tx+=velX*dt;ty+=velY*dt;velX*=Math.exp(-9*dt);velY*=Math.exp(-9*dt)}
+ if(!held&&!landing&&!reduced){tx+=velX*dt;ty+=velY*dt;velX*=Math.exp(-9*dt);velY*=Math.exp(-9*dt)}
  let follow=reduced?1:1-Math.exp(-(held?29:14)*dt)
  x+=(tx-x)*follow;y+=(ty-y)*follow;rig.rotation.set(x,y,0,'YXZ')
  hub.set(0,9.3,8.44).applyQuaternion(rig.quaternion).add(rig.position)
+ normal.set(0,0,1).applyQuaternion(rig.quaternion)
  const dest=loaded?hub:park
- let lift=0
  if(held?.target){
-  lift=reduced?1:smooth((now-travelStart)/82)
-  disc.position.copy(held.target)
-  disc.position.z=T.MathUtils.lerp(held.start.z,held.target.z,lift)
+  // Lift clear of the spindle before moving sideways. A detached disc can
+  // immediately follow the pointer; its underside cannot cross the case.
+  const u=reduced?1:smooth((now-travelStart)/75)
+  if(loaded&&u<1){
+   disc.position.copy(held.start).addScaledVector(normal,CLEARANCE*u)
+  }else{
+   disc.position.copy(held.target)
+   disc.position.z=travelZ(disc.position.x,disc.position.y)
+  }
  }else if(landing){
-  const u=reduced?1:Math.min(1,(now-landing.start)/(loaded?148:198))
-  disc.position.lerpVectors(landing.from,dest,smooth(u*1.23))
-  disc.position.z=T.MathUtils.lerp(landing.from.z,dest.z,smooth(u))
-  if(loaded&&!reduced)disc.position.z+=.16*Math.sin(Math.PI*smooth((u-.76)/.24))
+  const u=reduced?1:Math.min(1,(now-landing.start)/260)
+  const from=landing.from
+  // First lift (if released before clearing), then align on the elevated
+  // travel plane, finally lower straight along the spindle's axis.
+  const destHigh=liftPoint.copy(dest)
+  if(loaded)destHigh.addScaledVector(normal,CLEARANCE)
+  else destHigh.z=travelZ(dest.x,dest.y)
+  const fromHigh=new T.Vector3(from.x,from.y,travelZ(from.x,from.y))
+  if(u<.20)disc.position.lerpVectors(from,fromHigh,smooth(u/.20))
+  else if(u<.70){
+   disc.position.lerpVectors(fromHigh,destHigh,smooth((u-.20)/.50))
+  }else{
+   disc.position.lerpVectors(destHigh,dest,smooth((u-.70)/.30))
+  }
   if(u>=1)landing=null
  }else disc.position.copy(dest)
  const turning=loaded&&!audio.paused&&!landing&&!held?.target
@@ -279,13 +317,9 @@ function scene(canvas){
  if(coast<.002)coast=0
  spin-=dt*2.2*coast
  disc.quaternion.copy(rig.quaternion);disc.rotateZ(spin)
- if(held?.target&&!reduced){
-  const dx=(held.x-w/2)*span/h-held.start.x,dy=(h/2-held.y)*span/h-held.start.y
-  const tilt=new T.Quaternion().setFromEuler(new T.Euler(dy*.002*lift,-dx*.002*lift,0))
-  disc.quaternion.premultiply(tilt)
- }
- if(landing)disc.quaternion.slerp(landing.tilt,1-smooth((now-landing.start)/116))
- cap.position.z=loaded&&landing?-.38*Math.sin(Math.PI*smooth((now-landing.start-65)/83)):0
+ // Keep the disc parallel to its seat throughout the entire slide.
+ // Spindle cap moves only in the final few milliseconds of seating.
+ cap.position.z=loaded&&landing?-.20*Math.sin(Math.PI*smooth((now-landing.start-202)/58)):0
  rotDial+=((vol-.65)*Math.PI*1.5-rotDial)*(reduced?1:1-Math.exp(-dt*40))
  dial.rotation.y=rotDial
  for(let [key,objs] of Object.entries(keys))for(let o of objs){
