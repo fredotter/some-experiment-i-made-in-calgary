@@ -11,10 +11,15 @@ let analyser,bins,localURL,lastTap=-Infinity
 function choose(){
  unlock()
  const input=document.createElement('input')
- input.type='file';input.accept='audio/*'
+ input.type='file';input.accept='audio/*,video/mp4,.mp4,.m4a'
  input.onchange=()=>{
   const file=input.files[0]
   if(!file)return
+  useTrack(file)
+ }
+ input.click()
+}
+function useTrack(file){
   audio.pause()
   if(localURL)URL.revokeObjectURL(localURL)
   localURL=URL.createObjectURL(file)
@@ -23,9 +28,8 @@ function choose(){
    if(loaded)play()
   }
   audio.src=localURL
+  audio.onerror=()=>{msg="ERROR";msgUntil=performance.now()+1800;localURL=null}
   audio.load()
- }
- input.click()
 }
 function levels(){
  if(!analyser)return [0,0,0]
@@ -65,7 +69,7 @@ function act(k){
  if(k==='loop'){repeat=!repeat;click();return}
  if(k==='+'||k==='-')return volume(vol+(k==='+'?.05:-.05))
  if(k==='mute'||k==='dial')return volume(vol?0:lastVol)
- if(!loaded)return
+ if(!loaded){if(localFiles&&k==="play"&&!localURL)choose();return}
  if(['forward','back','restart'].includes(k)){
  cue=k==='restart'?startTime():Math.max(0,Math.min((audio.duration||432)-.1,(audio.paused?cue:audio.currentTime)+(k==='forward'?10:-10)))
  audio.currentTime=cue;click(990);return}
@@ -174,14 +178,25 @@ function scene(canvas){
  const display=document.createElement('canvas');display.width=384;display.height=192;let dc=display.getContext('2d'),tex=new T.CanvasTexture(display);tex.colorSpace=T.SRGBColorSpace
  const lcd=new T.Mesh(new T.PlaneGeometry(13.8,7.1),new T.MeshBasicMaterial({map:tex}));lcd.position.set(23.8,41.46,8.28);body.add(lcd)
  let w,h,portrait,span,x=.115,y=-.20,tx=x,ty=y,spin=0,held=null,prev='',last=0,button='',until=0
+ const guide=document.createElement('canvas');guide.width=768;guide.height=128
+ const ink=guide.getContext('2d');ink.font='500 76px Helvetica, Arial, sans-serif';ink.textAlign='center';ink.fillStyle='#2b323a';ink.fillText('Place CD here',384,91)
+ const guideMat=new T.MeshBasicMaterial({map:new T.CanvasTexture(guide),transparent:true,opacity:.72,depthWrite:false})
+ const cueMark=new T.Mesh(new T.PlaneGeometry(33,5.5),guideMat)
+ cueMark.position.set(0,-3.5,8.25);body.add(cueMark)
+ if(localFiles){
+  canvas.ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect='copy'}
+  canvas.ondrop=e=>{e.preventDefault();let f=e.dataTransfer.files[0];if(f){unlock();useTrack(f)}}
+ }
+ let landing=null,travelStart=0,coast=0,rotDial=(vol-.65)*Math.PI*1.5
+ const smooth=v=>{v=T.MathUtils.clamp(v,0,1);return v*v*(3-2*v)}
  let velX=0,velY=0,park=null
  const hub=new T.Vector3()
  function resize(){
-  w=canvas.clientWidth;h=canvas.clientHeight;portrait=w/h<.94;renderer.setSize(w,h,false)
-  span=Math.max(portrait?210:137,(portrait?106:176)*h/w)
+  w=canvas.clientWidth;h=canvas.clientHeight;portrait=w/h<1.18;renderer.setSize(w,h,false)
+  span=Math.max(portrait?221:181,(portrait?111:244)*h/w)
   Object.assign(cam,{top:span/2,bottom:-span/2,left:-span*w/h/2,right:span*w/h/2});cam.updateProjectionMatrix()
-  rig.position.set(portrait?0:-36,portrait?34:4,0)
-  park=new T.Vector3(portrait?0:42,portrait?-57.7:5.3,8.44)
+  rig.position.set(0,portrait?33:6,0)
+  park=new T.Vector3(portrait?0:83,portrait?-67:5,8.44);landing=null
   held=null
  }
  new ResizeObserver(resize).observe(canvas);resize()
@@ -199,7 +214,7 @@ function scene(canvas){
   if(!e.isPrimary)return
   unlock();canvas.setPointerCapture(e.pointerId);velX=velY=0
   held={last:performance.now(),level:vol,x:e.clientX,y:e.clientY,k:pick(e),tx,ty,start:disc.position.clone()}
-  if(held.k==='disc'){tx=x;ty=y}
+  if(held.k==='disc'){tx=x;ty=y;landing=null;coast=0}
  }
  canvas.onpointermove=e=>{
   if(!e.isPrimary)return
@@ -214,7 +229,10 @@ function scene(canvas){
    return
   }
   if(held.k==='disc'){
-   held.target=new T.Vector3(held.start.x+dx*span/h,held.start.y-dy*span/h,70)
+   if(!held.target){travelStart=performance.now();if(loaded)click(790,.038,.07)}
+   held.target=new T.Vector3(held.start.x+dx*span/h,held.start.y-dy*span/h,Math.max(hub.z,8.44)+6)
+   held.target.x=T.MathUtils.clamp(held.target.x,cam.left+14,cam.right-14)
+   held.target.y=T.MathUtils.clamp(held.target.y,cam.bottom+14,cam.top-14)
    return
   }
  let now=performance.now(),ms=Math.max(8,now-held.last),nextY=held.ty+dx*.009,nextX=held.tx+dy*.009
@@ -226,20 +244,21 @@ function scene(canvas){
   if(performance.now()-q.last>85)velX=velY=0
   if(q.target){
    const dist=Math.hypot(q.target.x-hub.x,q.target.y-hub.y)
-   if(!loaded&&dist<23&&rig.matrixWorld.elements[10]>.1){
-    loaded=true;cue=startTime();click(410);click(1380,.032,.14,.045);play()
-   }else if(dist>33){
+   landing={start:performance.now(),from:disc.position.clone(),tilt:disc.quaternion.clone(),seat:dist<19}
+   if(!loaded&&dist<19&&rig.matrixWorld.elements[10]>.1){
+    loaded=true;cue=startTime();click(1240,.035,.09,.092);click(355,.068,.14,.116);play()
+   }else if(dist>27){
     if(loaded){audio.pause();cue=startTime();audio.currentTime=cue;click(460);loaded=false}
     const px=T.MathUtils.clamp(q.target.x,cam.left+31,cam.right-31)
     const py=T.MathUtils.clamp(q.target.y,cam.bottom+31,cam.top-31)
-    if(Math.abs(px-rig.position.x)>66||py-rig.position.y>84||rig.position.y-py>93)park.set(px,py,8.44)
+    if(Math.abs(px-rig.position.x)>66||py-rig.position.y>84||rig.position.y-py>91)park.set(px,py,8.44)
    }
   }else if(!q.drag&&q.k==='disc'&&localFiles){
    let now=performance.now()
    if(now-lastTap<400){choose();lastTap=-Infinity}else lastTap=now
   }else if(!q.drag&&q.k&&q.k!=='disc')act(q.k)
  }
- canvas.onpointercancel=()=>{held=null;velX=velY=0}
+ canvas.onpointercancel=()=>{if(held?.target)landing={start:performance.now(),from:disc.position.clone(),tilt:disc.quaternion.clone()};held=null;velX=velY=0}
  let lastPose="";function loop(now){
  requestAnimationFrame(loop)
  let dt=Math.min(.22,(now-last)/1000);last=now
@@ -247,10 +266,35 @@ function scene(canvas){
  let follow=reduced?1:1-Math.exp(-(held?29:14)*dt)
  x+=(tx-x)*follow;y+=(ty-y)*follow;rig.rotation.set(x,y,0,'YXZ')
  hub.set(0,9.3,8.44).applyQuaternion(rig.quaternion).add(rig.position)
- disc.position.copy(held?.target||(loaded?hub:park))
- if(!audio.paused)spin-=dt*2.2
+ const dest=loaded?hub:park
+ let lift=0
+ if(held?.target){
+  lift=reduced?1:smooth((now-travelStart)/82)
+  disc.position.copy(held.target)
+  disc.position.z=T.MathUtils.lerp(held.start.z,held.target.z,lift)
+ }else if(landing){
+  const u=reduced?1:Math.min(1,(now-landing.start)/(loaded?148:198))
+  disc.position.lerpVectors(landing.from,dest,smooth(u*1.23))
+  disc.position.z=T.MathUtils.lerp(landing.from.z,dest.z,smooth(u))
+  if(loaded&&!reduced)disc.position.z+=.16*Math.sin(Math.PI*smooth((u-.76)/.24))
+  if(u>=1)landing=null
+ }else disc.position.copy(dest)
+ const turning=loaded&&!audio.paused&&!landing&&!held?.target
+ coast+=((turning?1:0)-coast)*(1-Math.exp(-dt*(turning?9:26)))
+ if(coast<.002)coast=0
+ spin-=dt*2.2*coast
  disc.quaternion.copy(rig.quaternion);disc.rotateZ(spin)
- dial.rotation.y=(vol-.65)*Math.PI*1.5
+ if(held?.target&&!reduced){
+  const dx=(held.x-w/2)*span/h-held.start.x,dy=(h/2-held.y)*span/h-held.start.y
+  const tilt=new T.Quaternion().setFromEuler(new T.Euler(dy*.002*lift,-dx*.002*lift,0))
+  disc.quaternion.premultiply(tilt)
+ }
+ if(landing)disc.quaternion.slerp(landing.tilt,1-smooth((now-landing.start)/116))
+ let gap=Math.hypot(disc.position.x-hub.x,disc.position.y-hub.y)
+ guideMat.opacity=.72*smooth((gap-28)/25);cueMark.visible=guideMat.opacity>.01
+ cap.position.z=loaded&&landing?-.38*Math.sin(Math.PI*smooth((now-landing.start-65)/83)):0
+ rotDial+=((vol-.65)*Math.PI*1.5-rotDial)*(reduced?1:1-Math.exp(-dt*40))
+ dial.rotation.y=rotDial
  for(let [key,objs] of Object.entries(keys))for(let o of objs){
  let travel=o.userData.travel;if(!travel)continue
  let [k,i,d]=travel,axis='xyz'[i]
@@ -258,9 +302,9 @@ function scene(canvas){
  o.position[axis]+=(Number(!!pushed)*d-o.position[axis])*(1-Math.exp(-dt*(pushed?42:24)))
  }
  shadows[0].visible=Math.cos(x)*Math.cos(y)>.72;shadows[1].visible=shadows[0].visible&&!loaded&&!held?.target;floor.visible=Math.cos(x)*Math.cos(y)>.975;floor.position.z=-13-65*Math.abs(Math.sin(x))-85*Math.abs(Math.sin(y))
- let txt=now<msgUntil?msg:!loaded?'OPEN':audio.paused?'READY':'PLAY',time=clock(audio.paused?cue:audio.currentTime)
+ let txt=now<msgUntil?msg:!loaded?'OPEN':localFiles&&!localURL?'FILE':audio.paused?'READY':'PLAY',time=clock(audio.paused?cue:audio.currentTime)
  if(prev!==txt+time){prev=txt+time;dc.fillStyle='#07080a';dc.fillRect(0,0,384,192);dc.fillStyle='#effbff';dc.font='bold 96px monospace';dc.fillText(txt,10,91,364);dc.font='58px monospace';dc.fillText(time+'   12',10,172);tex.needsUpdate=true}
- let pose=[x,y,vol,loaded,disc.position.z,spin,span,w,h,disc.position.x,disc.position.y,prev,button,repeat,held?.k||'',held?now:0,now<until+400?now:0].map(v=>typeof v==='number'?v.toFixed(5):v).join('/')
+ let pose=[x,y,rotDial,landing?now:0,vol,loaded,disc.position.z,spin,span,w,h,disc.position.x,disc.position.y,prev,button,repeat,held?.k||'',held?now:0,now<until+400?now:0].map(v=>typeof v==='number'?v.toFixed(5):v).join('/')
  if(pose!==lastPose){renderer.render(world,cam);lastPose=pose}
  }
  requestAnimationFrame(loop)
