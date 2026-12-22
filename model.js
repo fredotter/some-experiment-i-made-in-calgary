@@ -1,0 +1,12 @@
+import g0 from "./geometry-0/geometry-00.json"
+import g1 from "./geometry-1/geometry-01.json"
+import g2 from "./geometry-1/geometry-02.json"
+import g3 from "./geometry-2/geometry-03.json"
+import g4 from "./geometry-2/geometry-04.json"
+import g5 from "./geometry-3/geometry-05.json"
+import g6 from "./geometry-3/geometry-06.json"
+import g7 from "./geometry-4/geometry-07.json"
+import g8 from "./geometry-4/geometry-08.json"
+import g9 from "./geometry-5/geometry-09.json"
+import g10 from "./geometry-5/geometry-10.json"
+export default [...g0,...g1,...g2,...g3,...g4,...g5,...g6,...g7,...g8,...g9,...g10];

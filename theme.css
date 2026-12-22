@@ -1,0 +1,5 @@
+body{margin:0;overflow:hidden;background:#11306f;user-select:none}
+body:before{content:'';position:fixed;inset:0;background:url(data:image/png;base64,NOISE);opacity:.115;mix-blend-mode:overlay;pointer-events:none;z-index:1}
+canvas{position:fixed;inset:0;width:100vw;height:100dvh}
+.sky{pointer-events:none;image-rendering:pixelated}
+.player{z-index:2;touch-action:none;cursor:grab}
